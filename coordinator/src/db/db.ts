@@ -1,4 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 
 /**
  * Olay kaydı. `replicas` tablosunun sütunları simülatörün olay kaydıyla aynıdır
@@ -59,7 +61,19 @@ export type Row = Record<string, string | number | null>;
 export class Db {
   readonly raw: DatabaseSync;
   constructor(path = ":memory:") {
-    this.raw = new DatabaseSync(path);
+    if (path !== ":memory:" && !path.startsWith("file:")) {
+      const directory = dirname(path);
+      try {
+        mkdirSync(directory, { recursive: true });
+      } catch (error) {
+        throw new Error(`Database directory is not writable for DB_PATH=${JSON.stringify(path)}. Mount a Railway volume at ${JSON.stringify(directory)} or choose a writable path.`, { cause: error });
+      }
+    }
+    try {
+      this.raw = new DatabaseSync(path);
+    } catch (error) {
+      throw new Error(`Could not open SQLite database at DB_PATH=${JSON.stringify(path)}. Verify that the Railway volume is mounted and writable.`, { cause: error });
+    }
     this.raw.exec("PRAGMA journal_mode = WAL;");
     this.raw.exec(SCHEMA);
     this.migrate();

@@ -23,6 +23,8 @@ Attach a Railway persistent volume and point the coordinator database at it, oth
 DB_PATH=/data/coordinator.db
 ```
 
+The service now creates a missing parent directory automatically. This prevents a crash when the mount directory has not been initialized, but persistence still requires a Railway volume mounted at `/data`.
+
 Optional public-standard overrides:
 
 ```text
