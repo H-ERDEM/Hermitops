@@ -140,7 +140,8 @@ class VolunteerController {
         deviceClass: deviceClass(),
         impls: [this.cfg.impl ?? "wasm"],
       };
-      const id = this.cfg.workerId ?? lsGet("vc.workerId");
+      const accountWorkerId = this.cfg.accountId ? lsGet(`vc.workerId.${this.cfg.accountId}`) : null;
+      const id = accountWorkerId ?? this.cfg.workerId ?? lsGet("vc.workerId");
       if (id) hello.workerId = id;
       if (this.cfg.getAuthToken) {
         try {
@@ -203,8 +204,11 @@ class VolunteerController {
       case "welcome": {
         this.backoffMs = 1000;
         this.heartbeatMs = Number(msg.heartbeatMs ?? 5000);
-        if (typeof msg.workerId === "string") lsSet("vc.workerId", msg.workerId);
-        if (typeof msg.workerId === "string" && this.cfg.accountId) lsSet(`vc.workerId.${this.cfg.accountId}`, msg.workerId);
+        if (typeof msg.workerId === "string") {
+          this.cfg.workerId = msg.workerId;
+          lsSet("vc.workerId", msg.workerId);
+          if (this.cfg.accountId) lsSet(`vc.workerId.${this.cfg.accountId}`, msg.workerId);
+        }
         this.set({ conn: "connected", connCls: "ok", workerId: String(msg.workerId ?? "—"), state: "requesting work" });
         this.setAvailable(true);
         break;
