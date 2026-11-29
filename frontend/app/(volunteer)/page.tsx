@@ -63,8 +63,7 @@ export default function VolunteerPage() {
     setStarting(true);
     try {
       const workerId = await createWorkerId(clerkUserId);
-      const authToken = await getToken();
-      start({ cpu, wallet: WALLET_RE.test(address) ? address : null, workerId, authToken, accountId: clerkUserId, impl: "wasm" });
+      start({ cpu, wallet: WALLET_RE.test(address) ? address : null, workerId, getAuthToken: async () => (await getToken()) ?? null, accountId: clerkUserId, impl: "wasm" });
     } catch (error) {
       setWalletMsg(error instanceof Error ? error.message : "Could not create worker identity.");
     } finally {

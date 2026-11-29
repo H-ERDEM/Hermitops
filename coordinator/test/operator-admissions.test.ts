@@ -74,3 +74,19 @@ test("an existing unowned worker history cannot be claimed by a signed-in accoun
   db.close();
 });
 
+test("the same authenticated worker replaces a stale live socket without losing its identity", () => {
+  const db = new Db();
+  const coord = new Coordinator(loadConfig(), db, { oracle: jsOracle });
+  let oldClosed = false;
+  const oldConn = { send() {}, close() { oldClosed = true; } };
+  const newConn = { send() {}, close() {} };
+  const first = coord.workerConnected(oldConn, { workerId: "w_reconnect", deviceClass: "node" }, "user_owner");
+  const second = coord.workerConnected(newConn, { workerId: first, deviceClass: "node" }, "user_owner");
+  assert.equal(second, first);
+  assert.equal(oldClosed, true);
+  // Eski WebSocket'in gecikmiş close olayı yeni bağlantıyı silemez.
+  coord.workerDisconnected(first, "stale close", oldConn);
+  assert.equal(coord.listWorkers().some((worker) => worker.id === first), true);
+  db.close();
+});
+

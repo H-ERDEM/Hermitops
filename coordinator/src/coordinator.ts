@@ -382,10 +382,16 @@ export class Coordinator {
 
   workerConnected(conn: WorkerConn, hello: { workerId?: string; userAgent?: string; deviceClass?: string; wallet?: string }, clerkUserId: string | null = null): string {
     let id = hello.workerId;
-    if (!id || this.workers.has(id)) {
+    const active = id ? this.workers.get(id) : undefined;
+    if (active && clerkUserId && active.clerkUserId === clerkUserId) {
+      // Aynı doğrulanmış worker geri geldi: eski socket'i kapatıp kimliği ve itibarı koru.
+      active.conn.close(4000, "replaced by reconnect");
+      this.workerDisconnected(active.id, "reconnected", active.conn);
+    } else if (!id || active) {
       do id = `w_${randomUUID()}`;
       while (this.workers.has(id));
     }
+    if (!id) throw new Error("worker kimliği üretilemedi");
     const now = Date.now();
     let stored: Row | undefined = this.db.all("SELECT alpha, beta, speed_ema, wallet, clerk_user_id FROM workers WHERE id = ?", id)[0];
     let storedOwner = (stored?.clerk_user_id as string | null) ?? null;
@@ -430,9 +436,10 @@ export class Coordinator {
     if (available) this.dispatch();
   }
 
-  workerDisconnected(workerId: string, reason: string): void {
+  workerDisconnected(workerId: string, reason: string, connection?: WorkerConn): void {
     const w = this.workers.get(workerId);
-    if (!w) return;
+    // Eski socket'in gecikmiş close olayı yeni bağlantıyı sistemden atamaz.
+    if (!w || (connection && w.conn !== connection)) return;
     this.workers.delete(workerId);
     this.db.update("workers", workerId, { last_seen: w.lastSeen });
     this.db.log("info", "worker_disconnected", { id: workerId, reason });

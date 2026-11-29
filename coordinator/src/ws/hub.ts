@@ -2,13 +2,13 @@ import type { Server } from "node:http";
 import { Ajv } from "ajv";
 import { WebSocketServer, type WebSocket } from "ws";
 import { readShared } from "../config.ts";
-import type { Coordinator, ResultMessage } from "../coordinator.ts";
+import type { Coordinator, ResultMessage, WorkerConn } from "../coordinator.ts";
 import { authenticateToken } from "../auth.ts";
 
 const ajv = new Ajv();
 const validateMessage = ajv.compile(readShared("schemas/messages.v0.schema.json"));
 
-const HELLO_TIMEOUT_MS = 5000;
+const HELLO_TIMEOUT_MS = 10_000;
 const MAX_MESSAGE_BYTES = 2 * 1024 * 1024;
 
 /** Worker WebSocket bağlantılarını (/ws) koordinatöre bağlar; her mesaj ortak şemayla doğrulanır. */
@@ -17,6 +17,10 @@ export function attachHub(server: Server, coord: Coordinator): WebSocketServer {
 
   wss.on("connection", (ws: WebSocket) => {
     let workerId: string | null = null;
+    const connection: WorkerConn = {
+      send: (message) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(message)),
+      close: (code, reason) => ws.close(code, reason),
+    };
     const helloTimer = setTimeout(() => ws.close(4001, "hello bekleniyordu"), HELLO_TIMEOUT_MS);
 
     const reject = (reason: string, detail?: unknown) => {
@@ -43,7 +47,7 @@ export function attachHub(server: Server, coord: Coordinator): WebSocketServer {
           clerkUserId = identity.clerkUserId;
         }
         workerId = coord.workerConnected(
-          { send: (m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)), close: (c, r) => ws.close(c, r) },
+          connection,
           msg as { workerId?: string; userAgent?: string; deviceClass?: string; wallet?: string },
           clerkUserId,
         );
@@ -73,7 +77,7 @@ export function attachHub(server: Server, coord: Coordinator): WebSocketServer {
 
     ws.on("close", () => {
       clearTimeout(helloTimer);
-      if (workerId) coord.workerDisconnected(workerId, "close");
+      if (workerId) coord.workerDisconnected(workerId, "close", connection);
     });
     ws.on("error", () => ws.terminate());
   });

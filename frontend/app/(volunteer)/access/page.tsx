@@ -80,7 +80,7 @@ export default function AccessPage() {
       {loading ? (
         <div className="flex min-h-64 items-center justify-center gap-3 text-muted-foreground"><Loader2 className="animate-spin text-primary" /> Reading network evidence…</div>
       ) : error && !profile ? (
-        <Card className="border-destructive/30"><CardContent className="py-8 text-destructive">{error}</CardContent></Card>
+        <Card className="border-destructive/30"><CardContent className="space-y-4 py-8"><p className="text-destructive">{error}</p><Button variant="outline" onClick={() => void load()}>Retry connection</Button></CardContent></Card>
       ) : profile ? (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

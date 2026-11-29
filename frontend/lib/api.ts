@@ -10,10 +10,27 @@ export function coordinatorUrl(path: string): string {
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(coordinatorUrl(path), {
-    ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
-  });
+  const target = coordinatorUrl(path);
+  const method = (init?.method ?? "GET").toUpperCase();
+  let res: Response | null = null;
+  let networkError: unknown;
+  const attempts = method === "GET" ? 3 : 1;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      res = await fetch(target, {
+        ...init,
+        headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+      });
+      break;
+    } catch (error) {
+      networkError = error;
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+    }
+  }
+  if (!res) {
+    const base = BASE || (typeof location !== "undefined" ? location.origin : "coordinator");
+    throw new ApiError(`Coordinator is unreachable at ${base}. The Railway backend may be offline or redeploying.`, 0, networkError);
+  }
   const text = await res.text();
   const body = text ? JSON.parse(text) : null;
   if (!res.ok) {

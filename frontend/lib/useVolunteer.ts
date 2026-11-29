@@ -21,7 +21,8 @@ export interface VolunteerConfig {
   cpu: "low" | "medium" | "high";
   wallet: string | null;
   workerId?: string;
-  authToken?: string | null;
+  /** Her yeniden bağlantıda taze Clerk tokenı alınır; token bellekte tutulup tekrar kullanılmaz. */
+  getAuthToken?: () => Promise<string | null>;
   /** Yalnızca tarayıcı localStorage anahtarı için; WebSocket'e gönderilmez. */
   accountId?: string | null;
   impl?: "wasm" | "js";
@@ -77,7 +78,14 @@ class VolunteerController {
   private done = 0;
   private watchdog: ReturnType<typeof setInterval> | null = null;
   private connectionTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private cooldownMs: number;
+  private readonly onlineHandler = () => {
+    if (this.stopped || this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.connect();
+  };
 
   constructor(private cfg: VolunteerConfig, private set: (u: Partial<VolunteerUi>) => void) {
     this.cooldownMs = COOLDOWN_MS[cfg.cpu] ?? COOLDOWN_MS.medium;
@@ -87,6 +95,7 @@ class VolunteerController {
     this.stopped = false;
     this.set({ impl: this.cfg.impl ?? "wasm" });
     this.connect();
+    window.addEventListener("online", this.onlineHandler);
     this.watchdog = setInterval(() => {
       if (this.ws?.readyState === WebSocket.OPEN && Date.now() - this.lastMsgAt > 3 * this.heartbeatMs) this.ws.close();
     }, 1000);
@@ -96,6 +105,8 @@ class VolunteerController {
     this.stopped = true;
     if (this.watchdog) clearInterval(this.watchdog);
     if (this.connectionTimer) clearTimeout(this.connectionTimer);
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    window.removeEventListener("online", this.onlineHandler);
     this.send({ type: "bye", reason: "user stopped" });
     this.ws?.close(1000);
     this.client.terminate();
@@ -119,9 +130,8 @@ class VolunteerController {
         ws.close();
       }
     }, 8000);
-    ws.onopen = () => {
+    ws.onopen = async () => {
       if (this.connectionTimer) clearTimeout(this.connectionTimer);
-      this.backoffMs = 1000;
       this.lastMsgAt = Date.now();
       const hello: Record<string, unknown> = {
         type: "hello",
@@ -132,7 +142,18 @@ class VolunteerController {
       };
       const id = this.cfg.workerId ?? lsGet("vc.workerId");
       if (id) hello.workerId = id;
-      if (this.cfg.authToken) hello.authToken = this.cfg.authToken;
+      if (this.cfg.getAuthToken) {
+        try {
+          const authToken = await this.cfg.getAuthToken();
+          if (!authToken) throw new Error("empty token");
+          hello.authToken = authToken;
+        } catch {
+          this.set({ conn: "session refresh failed", connCls: "err", state: "Refreshing your sign-in before reconnecting" });
+          ws.close(4003, "session refresh failed");
+          return;
+        }
+      }
+      if (ws.readyState !== WebSocket.OPEN || this.ws !== ws) return;
       if (this.cfg.wallet) hello.wallet = this.cfg.wallet;
       this.send(hello);
     };
@@ -155,7 +176,12 @@ class VolunteerController {
         state: this.stopped ? "—" : `${endpoint} will be retried`,
       });
       if (this.stopped) return;
-      setTimeout(() => !this.stopped && this.connect(), this.backoffMs);
+      const delay = Math.round(this.backoffMs * (0.8 + Math.random() * 0.4));
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        if (!this.stopped) this.connect();
+      }, delay);
       this.backoffMs = Math.min(30000, this.backoffMs * 2);
     };
   }
@@ -175,6 +201,7 @@ class VolunteerController {
     this.lastMsgAt = Date.now();
     switch (msg.type) {
       case "welcome": {
+        this.backoffMs = 1000;
         this.heartbeatMs = Number(msg.heartbeatMs ?? 5000);
         if (typeof msg.workerId === "string") lsSet("vc.workerId", msg.workerId);
         if (typeof msg.workerId === "string" && this.cfg.accountId) lsSet(`vc.workerId.${this.cfg.accountId}`, msg.workerId);
